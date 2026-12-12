@@ -73,6 +73,7 @@ pub(crate) fn inner_build_with_tls(
         host,
         port,
         insecure,
+        sni,
         ..
     } = connection_info.addr
     {
@@ -80,6 +81,7 @@ pub(crate) fn inner_build_with_tls(
             host,
             port,
             insecure,
+            sni,
             tls_params: Some(tls_params),
         }
     } else {

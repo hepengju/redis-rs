@@ -159,6 +159,7 @@ pub(crate) fn get_connection_addr(
     port: u16,
     tls: Option<TlsMode>,
     tls_params: Option<TlsConnParams>,
+    sni: Option<String>,
 ) -> ConnectionAddr {
     match tls {
         Some(TlsMode::Secure) => ConnectionAddr::TcpTls {
@@ -166,12 +167,14 @@ pub(crate) fn get_connection_addr(
             port,
             insecure: false,
             tls_params,
+            sni,
         },
         Some(TlsMode::Insecure) => ConnectionAddr::TcpTls {
             host,
             port,
             insecure: true,
             tls_params,
+            sni,
         },
         _ => ConnectionAddr::Tcp(host, port),
     }
@@ -195,6 +198,7 @@ pub(crate) fn get_connection_info(
             port,
             cluster_params.tls,
             cluster_params.tls_params.clone(),
+            cluster_params.sni.clone(),
         ),
         redis: RedisConnectionInfo {
             db: cluster_params.database_id.unwrap_or(0),
@@ -364,5 +368,29 @@ mod tests {
             .unwrap();
         let got = client.dialer().expect("builder dialer should be stored");
         assert!(Arc::ptr_eq(&got, &dialer));
+    }
+
+    #[test]
+    fn get_connection_addr_keeps_sni_off_the_dial_host() {
+        let addr = get_connection_addr(
+            "10.0.0.8".into(),
+            6379,
+            Some(TlsMode::Insecure),
+            None,
+            Some("redis.example.com".into()),
+        );
+        match addr {
+            ConnectionAddr::TcpTls {
+                host,
+                sni,
+                insecure,
+                ..
+            } => {
+                assert_eq!(host, "10.0.0.8");
+                assert_eq!(sni.as_deref(), Some("redis.example.com"));
+                assert!(insecure);
+            }
+            other => panic!("expected tls, got {other:?}"),
+        }
     }
 }

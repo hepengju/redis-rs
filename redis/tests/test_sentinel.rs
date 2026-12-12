@@ -50,6 +50,7 @@ fn assert_replica_role_and_master_addr(replication_info: String, expected_master
             port,
             insecure: _,
             tls_params: _,
+            sni: _,
         } => (host, port),
         ConnectionAddr::Unix(..) => panic!("Unexpected master connection type"),
         _ => panic!("Unknown address type"),

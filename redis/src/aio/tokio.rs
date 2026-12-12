@@ -121,11 +121,12 @@ impl RedisRuntime for Tokio {
         hostname: &str,
         socket_addr: SocketAddr,
         insecure: bool,
+        keep_sni: bool,
         params: &Option<TlsConnParams>,
         tcp_settings: &crate::io::tcp::TcpSettings,
     ) -> RedisResult<Self> {
         let tls_connector: tokio_native_tls::TlsConnector =
-            create_native_tls_connector_builder(insecure, params.clone())
+            create_native_tls_connector_builder(insecure, params.clone(), keep_sni)
                 .build()?
                 .into();
         Ok(tls_connector
@@ -139,10 +140,11 @@ impl RedisRuntime for Tokio {
         hostname: &str,
         socket_addr: SocketAddr,
         insecure: bool,
+        keep_sni: bool,
         tls_params: &Option<TlsConnParams>,
         tcp_settings: &crate::io::tcp::TcpSettings,
     ) -> RedisResult<Self> {
-        let config = create_rustls_config(insecure, tls_params.clone())?;
+        let config = create_rustls_config(insecure, tls_params.clone(), keep_sni)?;
         let tls_connector = TlsConnector::from(Arc::new(config));
 
         Ok(tls_connector
@@ -163,6 +165,7 @@ impl RedisRuntime for Tokio {
         _hostname: &str,
         _socket_addr: SocketAddr,
         _insecure: bool,
+        _keep_sni: bool,
         _tls_params: &Option<TlsConnParams>,
         _tcp_settings: &crate::io::tcp::TcpSettings,
     ) -> RedisResult<Self> {

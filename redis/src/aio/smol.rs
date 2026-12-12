@@ -183,6 +183,7 @@ impl RedisRuntime for Smol {
         hostname: &str,
         socket_addr: SocketAddr,
         insecure: bool,
+        keep_sni: bool,
         tls_params: &Option<TlsConnParams>,
         tcp_settings: &crate::io::tcp::TcpSettings,
     ) -> RedisResult<Self> {
@@ -190,6 +191,7 @@ impl RedisRuntime for Smol {
         let tls_connector = TlsConnector::from(create_native_tls_connector_builder(
             insecure,
             tls_params.clone(),
+            keep_sni,
         ));
         Ok(tls_connector
             .connect(hostname, tcp_stream)
@@ -202,12 +204,13 @@ impl RedisRuntime for Smol {
         hostname: &str,
         socket_addr: SocketAddr,
         insecure: bool,
+        keep_sni: bool,
         tls_params: &Option<TlsConnParams>,
         tcp_settings: &crate::io::tcp::TcpSettings,
     ) -> RedisResult<Self> {
         let tcp_stream = connect_tcp(&socket_addr, tcp_settings).await?;
 
-        let config = create_rustls_config(insecure, tls_params.clone())?;
+        let config = create_rustls_config(insecure, tls_params.clone(), keep_sni)?;
         let tls_connector = TlsConnector::from(Arc::new(config));
 
         Ok(tls_connector
@@ -228,6 +231,7 @@ impl RedisRuntime for Smol {
         _hostname: &str,
         _socket_addr: SocketAddr,
         _insecure: bool,
+        _keep_sni: bool,
         _tls_params: &Option<TlsConnParams>,
         _tcp_settings: &crate::io::tcp::TcpSettings,
     ) -> RedisResult<Self> {

@@ -2,6 +2,7 @@
 
 #### Changes & Bug fixes
 
+* TLS: optional SNI from the `sni` query (`rediss://host:port?sni=name`). A set name is sent even in `#insecure` mode; without it, insecure mode still disables SNI. Cluster copies the seed connection's SNI onto discovered nodes. (redis-me)
 * Don't reconnect while reading sync cluster pipeline replies ([#2624](https://github.com/redis-rs/redis-rs/pull/2624) by @nihohit)
 * perf: cache parsed native certs across connections (v1 backport) ([#2528](https://github.com/redis-rs/redis-rs/pull/2528) by @domodwyer)
 * Retry aborted cluster transactions ([#2629](https://github.com/redis-rs/redis-rs/pull/2629) by @nihohit)

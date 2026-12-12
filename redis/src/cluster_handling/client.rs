@@ -218,6 +218,9 @@ pub(crate) struct ClusterParams {
     /// When Some(TlsMode), connections use tls and verify certification depends on TlsMode.
     /// When None, connections do not use tls.
     pub(crate) tls: Option<TlsMode>,
+    /// SNI from the seed connection. Discovered nodes still dial their own
+    /// address and present this name. `None` uses each node's host.
+    pub(crate) sni: Option<String>,
     pub(crate) retry_params: RetryParams,
     pub(crate) tls_params: Option<TlsConnParams>,
     pub(crate) connection_timeout: Duration,
@@ -258,6 +261,7 @@ impl std::fmt::Debug for ClusterParams {
             username,
             read_routing_factory,
             tls,
+            sni,
             retry_params,
             tls_params,
             connection_timeout,
@@ -289,6 +293,7 @@ impl std::fmt::Debug for ClusterParams {
         str.field("password", &redacted_if_set(password))
             .field("username", username)
             .field("tls", tls)
+            .field("sni", sni)
             .field("retry_params", retry_params)
             .field("tls_params", tls_params)
             .field("connection_timeout", connection_timeout)
@@ -362,6 +367,7 @@ impl ClusterParams {
             username: value.username,
             read_routing_factory: value.read_routing_factory,
             tls: value.tls,
+            sni: None,
             retry_params: value.retries_configuration,
             tls_params,
             connection_timeout: value
@@ -496,6 +502,10 @@ impl ClusterClientBuilder {
             cluster_params.tls = first_node.addr.tls_mode();
             cluster_params.tls
         });
+        // Discovered nodes have their own addresses; SNI stays the seed's name.
+        if cluster_params.sni.is_none() {
+            cluster_params.sni = first_node.addr.tls_sni();
+        }
         let protocol = if cluster_params.protocol.is_none() {
             cluster_params.protocol = Some(first_node.redis.protocol);
             cluster_params.protocol

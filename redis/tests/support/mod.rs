@@ -205,6 +205,7 @@ impl TestContext {
                 port,
                 insecure: true,
                 tls_params: None,
+                sni: None,
             },
             ConnectionAddr::TcpTls { .. } => addr, // Already TLS
             ConnectionAddr::Unix(_) => {
@@ -215,6 +216,7 @@ impl TestContext {
                     port: redis_port,
                     insecure: true,
                     tls_params: None,
+                    sni: None,
                 }
             }
             _ => {
@@ -608,6 +610,7 @@ pub(crate) mod mtls_test {
                     port: *port,
                     insecure: false,
                     tls_params: None,
+                    sni: None,
                 }
                 .into_connection_info()
                 .unwrap(),

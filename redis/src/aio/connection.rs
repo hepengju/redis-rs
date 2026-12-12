@@ -51,13 +51,17 @@ pub(crate) async fn connect_simple<T: RedisRuntime>(
             port,
             insecure,
             ref tls_params,
+            ref sni,
         } => {
+            let server_name = crate::connection::tls_server_name(host, sni);
+            let keep_sni = crate::connection::tls_keep_sni(sni);
             let socket_addrs = resolve_socket_addrs(dns_resolver, host, port).await?;
             select_ok(socket_addrs.map(|socket_addr| {
                 Box::pin(<T>::connect_tcp_tls(
-                    host,
+                    server_name,
                     socket_addr,
                     insecure,
+                    keep_sni,
                     tls_params,
                     &connection_info.tcp_settings,
                 ))

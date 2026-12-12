@@ -245,6 +245,7 @@ impl SentinelNodeConnectionInfo {
                 tls_params: None,
                 #[cfg(feature = "tls-rustls")]
                 tls_params: certs.as_ref().map(retrieve_tls_certificates).transpose()?,
+                sni: None,
             },
         };
 
@@ -1629,6 +1630,7 @@ impl SentinelClientBuilder {
                     tls_params,
                     #[cfg(not(feature = "tls-rustls"))]
                         tls_params: _,
+                    sni: _,
                 } => {
                     if let Some(tls_mode) = self.client_to_sentinel_params.tls_mode {
                         match tls_mode {

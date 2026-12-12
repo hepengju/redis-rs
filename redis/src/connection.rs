@@ -82,14 +82,18 @@ pub struct TlsConnParams {
 pub(crate) fn create_native_tls_connector_builder(
     insecure: bool,
     tls_params: Option<TlsConnParams>,
+    keep_sni: bool,
 ) -> native_tls::TlsConnectorBuilder {
     let mut builder = native_tls::TlsConnector::builder();
 
     if insecure {
         builder
             .danger_accept_invalid_certs(true)
-            .danger_accept_invalid_hostnames(true)
-            .use_sni(false);
+            .danger_accept_invalid_hostnames(true);
+        // Blank SNI keeps the old insecure behavior: do not send a server name.
+        if !keep_sni {
+            builder.use_sni(false);
+        }
         return builder;
     }
 
@@ -202,6 +206,11 @@ pub enum ConnectionAddr {
 
         /// TLS certificates and client key.
         tls_params: Option<TlsConnParams>,
+
+        /// Server name sent as TLS SNI. `None` or blank uses `host`.
+        /// A non-empty value is sent even when `insecure` is true; insecure
+        /// mode otherwise disables SNI.
+        sni: Option<String>,
     },
     /// Format for this is the path to the unix socket.
     Unix(PathBuf),
@@ -217,14 +226,16 @@ impl PartialEq for ConnectionAddr {
                     port: port1,
                     insecure: insecure1,
                     tls_params: _,
+                    sni: sni1,
                 },
                 Self::TcpTls {
                     host: host2,
                     port: port2,
                     insecure: insecure2,
                     tls_params: _,
+                    sni: sni2,
                 },
-            ) => port1 == port2 && host1 == host2 && insecure1 == insecure2,
+            ) => port1 == port2 && host1 == host2 && insecure1 == insecure2 && sni1 == sni2,
             (Self::Unix(path1), Self::Unix(path2)) => path1 == path2,
             _ => false,
         }
@@ -251,6 +262,17 @@ impl ConnectionAddr {
                 cfg!(any(feature = "tls-native-tls", feature = "tls-rustls"))
             }
             Self::Unix(_) => cfg!(unix),
+        }
+    }
+
+    /// Non-empty SNI from this address. Plain TCP and blank values are `None`.
+    pub(crate) fn tls_sni(&self) -> Option<String> {
+        match self {
+            Self::TcpTls { sni, .. } => sni
+                .as_ref()
+                .map(|name| name.trim().to_string())
+                .filter(|name| !name.is_empty()),
+            _ => None,
         }
     }
 
@@ -298,6 +320,19 @@ impl ConnectionAddr {
             _ => None,
         }
     }
+}
+
+/// Name to put in the TLS handshake. A non-empty `sni` wins over `host`.
+pub(crate) fn tls_server_name<'a>(host: &'a str, sni: &'a Option<String>) -> &'a str {
+    match sni {
+        Some(name) if !name.trim().is_empty() => name.trim(),
+        _ => host,
+    }
+}
+
+/// User supplied a server name, so insecure mode must still send SNI.
+pub(crate) fn tls_keep_sni(sni: &Option<String>) -> bool {
+    sni.as_ref().is_some_and(|name| !name.trim().is_empty())
 }
 
 impl fmt::Display for ConnectionAddr {
@@ -691,7 +726,7 @@ fn url_to_tcp_connection_info(url: url::Url) -> RedisResult<ConnectionInfo> {
         None => fail!((ErrorKind::InvalidClientConfig, "Missing hostname")),
     };
     let port = url.port().unwrap_or(DEFAULT_PORT);
-    let addr = if url.scheme() == "rediss" || url.scheme() == "valkeys" {
+    let mut addr = if url.scheme() == "rediss" || url.scheme() == "valkeys" {
         #[cfg(any(feature = "tls-native-tls", feature = "tls-rustls"))]
         {
             match url.fragment() {
@@ -700,6 +735,7 @@ fn url_to_tcp_connection_info(url: url::Url) -> RedisResult<ConnectionInfo> {
                     port,
                     insecure: true,
                     tls_params: None,
+                    sni: None,
                 },
                 Some(_) => fail!((
                     ErrorKind::InvalidClientConfig,
@@ -710,6 +746,7 @@ fn url_to_tcp_connection_info(url: url::Url) -> RedisResult<ConnectionInfo> {
                     port,
                     insecure: false,
                     tls_params: None,
+                    sni: None,
                 },
             }
         }
@@ -723,6 +760,14 @@ fn url_to_tcp_connection_info(url: url::Url) -> RedisResult<ConnectionInfo> {
         ConnectionAddr::Tcp(host, port)
     };
     let query: HashMap<_, _> = url.query_pairs().collect();
+    // `?sni=` is the TLS server name only. It does not replace the dial host.
+    if let Some(name) = query.get("sni").map(|value| value.trim().to_string()) {
+        if !name.is_empty()
+            && let ConnectionAddr::TcpTls { sni, .. } = &mut addr
+        {
+            *sni = Some(name);
+        }
+    }
     Ok(ConnectionInfo {
         addr,
         redis: RedisConnectionInfo {
@@ -1059,6 +1104,7 @@ fn connect_with_dialer(
             port,
             insecure,
             tls_params,
+            sni,
         } => {
             if is_wildcard_address(host) {
                 fail!((
@@ -1066,11 +1112,12 @@ fn connect_with_dialer(
                     "Cannot connect to a wildcard address (0.0.0.0 or ::)"
                 ));
             }
+            let server_name = tls_server_name(host, sni);
             let stream = dialer.dial(host, *port, timeout)?;
-            let config = create_rustls_config(*insecure, tls_params.clone())?;
+            let config = create_rustls_config(*insecure, tls_params.clone(), tls_keep_sni(sni))?;
             let conn = rustls::ClientConnection::new(
                 Arc::new(config),
-                rustls::pki_types::ServerName::try_from(host.as_str())?.to_owned(),
+                rustls::pki_types::ServerName::try_from(server_name)?.to_owned(),
             )?;
             ActualConnection::CustomTls(Box::new(CustomTlsConnection {
                 reader: StreamOwned::new(conn, stream),
@@ -1083,6 +1130,7 @@ fn connect_with_dialer(
             port,
             insecure,
             tls_params,
+            sni,
         } => {
             if is_wildcard_address(host) {
                 fail!((
@@ -1090,12 +1138,17 @@ fn connect_with_dialer(
                     "Cannot connect to a wildcard address (0.0.0.0 or ::)"
                 ));
             }
+            let server_name = tls_server_name(host, sni);
+            let keep_sni = tls_keep_sni(sni);
             let tls_connector = if *insecure {
-                TlsConnector::builder()
+                let mut builder = TlsConnector::builder();
+                builder
                     .danger_accept_invalid_certs(true)
-                    .danger_accept_invalid_hostnames(true)
-                    .use_sni(false)
-                    .build()?
+                    .danger_accept_invalid_hostnames(true);
+                if !keep_sni {
+                    builder.use_sni(false);
+                }
+                builder.build()?
             } else if let Some(params) = tls_params {
                 TlsConnector::builder()
                     .danger_accept_invalid_hostnames(params.danger_accept_invalid_hostnames)
@@ -1104,7 +1157,7 @@ fn connect_with_dialer(
                 TlsConnector::new()?
             };
             let stream = dialer.dial(host, *port, timeout)?;
-            let tls = match tls_connector.connect(host, stream) {
+            let tls = match tls_connector.connect(server_name, stream) {
                 Ok(res) => res,
                 Err(native_tls::HandshakeError::Failure(err)) => {
                     fail!((ErrorKind::Io, "SSL Handshake error", err.to_string()));
@@ -1191,14 +1244,20 @@ impl ActualConnection {
                 port,
                 insecure,
                 ref tls_params,
+                ref sni,
             } => {
-                let tls_connector =
-                    create_native_tls_connector_builder(insecure, tls_params.clone()).build()?;
+                let server_name = tls_server_name(host, sni);
+                let tls_connector = create_native_tls_connector_builder(
+                    insecure,
+                    tls_params.clone(),
+                    tls_keep_sni(sni),
+                )
+                .build()?;
                 let addr = (host.as_str(), port);
                 let tls = match timeout {
                     None => {
                         let tcp = connect_tcp(addr, tcp_settings)?;
-                        match tls_connector.connect(host, tcp) {
+                        match tls_connector.connect(server_name, tcp) {
                             Ok(res) => res,
                             Err(e) => {
                                 fail!((ErrorKind::Io, "SSL Handshake error", e.to_string()));
@@ -1220,7 +1279,7 @@ impl ActualConnection {
                             };
                         }
                         match (tcp, last_error) {
-                            (Some(tcp), _) => match tls_connector.connect(host, tcp) {
+                            (Some(tcp), _) => match tls_connector.connect(server_name, tcp) {
                                 Ok(res) => res,
                                 Err(e) => {
                                     fail!((ErrorKind::Io, "SSL Handshake error", e.to_string()));
@@ -1249,12 +1308,14 @@ impl ActualConnection {
                 port,
                 insecure,
                 ref tls_params,
+                ref sni,
             } => {
                 let host: &str = host;
-                let config = create_rustls_config(insecure, tls_params.clone())?;
+                let server_name = tls_server_name(host, sni);
+                let config = create_rustls_config(insecure, tls_params.clone(), tls_keep_sni(sni))?;
                 let conn = rustls::ClientConnection::new(
                     Arc::new(config),
-                    rustls::pki_types::ServerName::try_from(host)?.to_owned(),
+                    rustls::pki_types::ServerName::try_from(server_name)?.to_owned(),
                 )?;
                 let reader = match timeout {
                     None => {
@@ -1486,6 +1547,7 @@ pub fn invalidate_cert_bundle() {
 pub(crate) fn create_rustls_config(
     insecure: bool,
     tls_params: Option<TlsConnParams>,
+    keep_sni: bool,
 ) -> RedisResult<rustls::ClientConfig> {
     #[allow(unused_mut)]
     let mut root_store = RootCertStore::empty();
@@ -1583,7 +1645,10 @@ pub(crate) fn create_rustls_config(
         #[cfg(feature = "tls-rustls-insecure")]
         (true, true) => {
             let mut config = config;
-            config.enable_sni = false;
+            // Blank SNI keeps the old #insecure behavior. A set name must still be sent.
+            if !keep_sni {
+                config.enable_sni = false;
+            }
             let Some(crypto_provider) = rustls::crypto::CryptoProvider::get_default() else {
                 return Err(RedisError::from((
                     ErrorKind::InvalidClientConfig,
@@ -3393,6 +3458,7 @@ mod tls_handshake_tests {
                 port,
                 insecure: false,
                 tls_params: None,
+                sni: None,
             },
             redis: RedisConnectionInfo::default(),
             tcp_settings: Default::default(),
@@ -3404,5 +3470,56 @@ mod tls_handshake_tests {
         };
         assert_eq!(result.kind(), ErrorKind::Io);
         assert!(result.to_string().contains("SSL Handshake error"));
+    }
+}
+
+#[cfg(all(test, any(feature = "tls-native-tls", feature = "tls-rustls")))]
+mod sni_url_tests {
+    use super::{ConnectionAddr, IntoConnectionInfo};
+
+    #[test]
+    fn rediss_url_sni_query_does_not_replace_host() {
+        let info = "rediss://10.0.0.8:6379?sni=redis.example.com#insecure"
+            .into_connection_info()
+            .unwrap();
+        match info.addr {
+            ConnectionAddr::TcpTls {
+                ref host,
+                ref sni,
+                insecure,
+                ..
+            } => {
+                assert_eq!(host, "10.0.0.8");
+                assert_eq!(sni.as_deref(), Some("redis.example.com"));
+                assert!(insecure);
+            }
+            other => panic!("expected tls addr, got {other:?}"),
+        }
+    }
+
+    #[cfg(feature = "tls-rustls")]
+    #[test]
+    fn insecure_without_sni_disables_sni_extension() {
+        if rustls::crypto::CryptoProvider::get_default().is_none() {
+            let _ = rustls::crypto::ring::default_provider().install_default();
+        }
+        let off = super::create_rustls_config(true, None, false).unwrap();
+        assert!(!off.enable_sni);
+        let on = super::create_rustls_config(true, None, true).unwrap();
+        assert!(on.enable_sni);
+    }
+
+    #[test]
+    fn rediss_url_without_sni_keeps_sni_unset() {
+        let info = "rediss://127.0.0.1:6379/#insecure"
+            .into_connection_info()
+            .unwrap();
+        match info.addr {
+            ConnectionAddr::TcpTls { sni, insecure, .. } => {
+                assert!(sni.is_none());
+                assert!(insecure);
+            }
+            other => panic!("expected tls addr, got {other:?}"),
+        }
     }
 }

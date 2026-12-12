@@ -110,6 +110,7 @@ impl RedisServer {
                         port,
                         insecure: true,
                         tls_params: None,
+                        sni: None,
                     }
                 } else {
                     redis::ConnectionAddr::Tcp(get_default_host(), port)
@@ -291,6 +292,7 @@ impl RedisServer {
                     port,
                     insecure,
                     tls_params: None,
+                    sni: None,
                 };
 
                 Self {

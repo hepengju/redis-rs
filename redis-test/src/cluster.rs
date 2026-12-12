@@ -83,6 +83,7 @@ impl ClusterType {
                 port,
                 insecure: true,
                 tls_params: None,
+                sni: None,
             },
         }
     }
