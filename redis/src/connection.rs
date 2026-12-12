@@ -266,6 +266,7 @@ impl ConnectionAddr {
     }
 
     /// Non-empty SNI from this address. Plain TCP and blank values are `None`.
+    #[cfg(feature = "cluster")]
     pub(crate) fn tls_sni(&self) -> Option<String> {
         match self {
             Self::TcpTls { sni, .. } => sni
@@ -323,6 +324,7 @@ impl ConnectionAddr {
 }
 
 /// Name to put in the TLS handshake. A non-empty `sni` wins over `host`.
+#[cfg(any(feature = "tls-native-tls", feature = "tls-rustls"))]
 pub(crate) fn tls_server_name<'a>(host: &'a str, sni: &'a Option<String>) -> &'a str {
     match sni {
         Some(name) if !name.trim().is_empty() => name.trim(),
@@ -331,6 +333,7 @@ pub(crate) fn tls_server_name<'a>(host: &'a str, sni: &'a Option<String>) -> &'a
 }
 
 /// User supplied a server name, so insecure mode must still send SNI.
+#[cfg(any(feature = "tls-native-tls", feature = "tls-rustls"))]
 pub(crate) fn tls_keep_sni(sni: &Option<String>) -> bool {
     sni.as_ref().is_some_and(|name| !name.trim().is_empty())
 }
